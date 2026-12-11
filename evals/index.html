@@ -35,6 +35,12 @@
   .bar>div{height:100%;background:var(--ok);width:0}
   .hidden{display:none}
   a{color:var(--accent)}
+  .item{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:10px 0;background:var(--bg)}
+  .item h3{font-size:14px;margin:0 0 4px}
+  .shots{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:6px}
+  .shots img{height:64px;border-radius:6px;border:1px solid var(--line)}
+  .drop{font-size:13px;color:var(--muted);border:1px dashed var(--line);border-radius:8px;padding:6px 10px;cursor:pointer}
+  .drop:focus{outline:2px solid var(--accent)}
   pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px;font-size:12px;max-height:220px;overflow:auto}
 </style>
 </head>
@@ -56,7 +62,7 @@
       <ol>
         <li>Each eval comes from something real: how users and prospects used GovFeeds this month, or what came up in demos. The grey box says which.</li>
         <li>Sign in to <a href="https://app.govfeeds.com" target="_blank" rel="noopener">app.govfeeds.com</a> with your own login, follow the steps, and fill in the fields. Each one takes 5 to 15 minutes.</li>
-        <li>Your answers save in this browser as you type. When you're done (or done for the week), press <i>Email my answers to Bruce</i> at the bottom. Partial answers are fine.</li>
+        <li>Evals with several tests have a separate set of answers for each test. Add screenshots with <i>Add screenshots</i>, or click that box and paste (Cmd+V). Your answers save in this browser as you type. When you're done (or done for the week), press <i>Submit my answers</i> at the bottom. Partial answers are fine.</li>
       </ol>
       <div class="bar"><div id="prog"></div></div>
       <p class="note" id="progTxt"></p>
@@ -64,8 +70,8 @@
     <div id="list"></div>
     <div class="panel">
       <b>Send your answers</b>
-      <p class="note">This opens an email to Bruce with everything you filled in. If your mail app doesn't open, use <i>Copy answers</i> and paste them into an email to bruce.desmarais@gmail.com.</p>
-      <div class="row"><button id="mail">Email my answers to Bruce</button><button class="ghost" id="copy">Copy answers</button><span id="copied" class="note"></span></div>
+      <p class="note"><i>Submit my answers</i> sends them straight to the tracker, with your screenshots. You can submit again later; the newest submission counts. If it says it couldn't submit, use <i>Email instead</i>.</p>
+      <div class="row"><button id="submit">Submit my answers</button><button class="ghost" id="mail">Email instead</button><button class="ghost" id="copy">Copy answers</button><span id="copied" class="note"></span></div>
       <pre id="preview" class="hidden"></pre>
     </div>
   </section>
@@ -98,7 +104,87 @@ $("gateForm").addEventListener("submit", e => { e.preventDefault(); unlock($("pa
 
 const KEY = () => "ev." + DATA.week + "." + WHO;
 function mine(){ return DATA.evals.filter(e => e.owner === WHO); }
-function answered(a){ return a && Object.values(a).some(v => String(v || "").trim() !== ""); }
+function filled(v){ return Array.isArray(v) ? v.length > 0 : String(v || "").trim() !== ""; }
+function answered(a){ return a && Object.entries(a).some(([k, v]) => k !== "_at" && filled(v)); }
+function saveVal(eid, k, v){
+  const d = store.get(KEY()); d[eid] = d[eid] || {}; d[eid][k] = v; d[eid]._at = new Date().toISOString(); store.set(KEY(), d); return d[eid];
+}
+function upl(){ const u = (DATA.upload || {})[WHO]; return u && Date.parse(u.expires) > Date.now() ? u : null; }
+
+function shrink(file){
+  return new Promise((ok, bad) => {
+    const img = new Image(), url = URL.createObjectURL(file);
+    img.onload = () => {
+      const m = 1800, r = Math.min(1, m / Math.max(img.width, img.height));
+      const c = document.createElement("canvas"); c.width = Math.round(img.width * r); c.height = Math.round(img.height * r);
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+      c.toBlob(b => b ? ok(b) : bad(new Error("could not read image")), "image/jpeg", 0.85);
+    };
+    img.onerror = () => bad(new Error("not an image")); img.src = url;
+  });
+}
+async function postFile(policy, key, blob, ctype){
+  const fd = new FormData();
+  Object.entries(policy.fields).forEach(([k, v]) => fd.append(k, v));
+  fd.append("key", key); fd.append("Content-Type", ctype); fd.append("file", blob);
+  await fetch(policy.url, {method: "POST", mode: "no-cors", body: fd});   // opaque response; a network error throws
+}
+function shotWidget(card, eid, k, a, onChange){
+  const w = document.createElement("div"); w.className = "q";
+  const lab = document.createElement("label"); lab.className = "t"; lab.textContent = "Screenshots (optional)"; w.append(lab);
+  const row = document.createElement("div"); row.className = "shots";
+  const pick = document.createElement("input"); pick.type = "file"; pick.accept = "image/*"; pick.multiple = true; pick.style.display = "none";
+  const btn = document.createElement("button"); btn.type = "button"; btn.className = "ghost"; btn.textContent = "Add screenshots";
+  const drop = document.createElement("span"); drop.className = "drop"; drop.tabIndex = 0; drop.textContent = "or click here and paste";
+  const msg = document.createElement("span"); msg.className = "note";
+  const count = () => { const n = (store.get(KEY())[eid] || {})[k]; msg.textContent = (n && n.length) ? n.length + " uploaded" : ""; };
+  async function add(files){
+    const u = upl();
+    if (!u) { msg.textContent = "Uploads are off for this week. Attach screenshots to the email instead."; return; }
+    for (const f of files) {
+      if (!f.type.startsWith("image/")) continue;
+      msg.textContent = "Uploading...";
+      try {
+        const blob = await shrink(f);
+        const key = u.prefix + eid + (k === "shots" ? "" : "-" + k.split(".")[0]) + "-" + Date.now() + ".jpg";
+        await postFile(u, key, blob, "image/jpeg");
+        const cur = (store.get(KEY())[eid] || {})[k] || [];
+        onChange(saveVal(eid, k, cur.concat([key])));
+        const t = document.createElement("img"); t.src = URL.createObjectURL(blob); t.alt = "screenshot"; row.insertBefore(t, msg);
+      } catch (err) { msg.textContent = "Could not upload that one (" + err.message + "). Attach it to the email instead."; return; }
+    }
+    count();
+  }
+  btn.onclick = () => pick.click();
+  pick.onchange = () => { add([...pick.files]); pick.value = ""; };
+  drop.addEventListener("paste", ev => { const fs = [...(ev.clipboardData || {}).files || []]; if (fs.length) { ev.preventDefault(); add(fs); } });
+  drop.addEventListener("dragover", ev => ev.preventDefault());
+  drop.addEventListener("drop", ev => { ev.preventDefault(); add([...ev.dataTransfer.files]); });
+  row.append(btn, drop, msg, pick); w.append(row); count();
+  return w;
+}
+function question(card, eid, q, key, a, onChange){
+  const w = document.createElement("div"); w.className = "q";
+  const lab = document.createElement("label"); lab.className = "t"; lab.textContent = q.label; w.append(lab);
+  const save = v => onChange(saveVal(eid, key, v));
+  if (q.type === "choice" || q.type === "rating") {
+    const opts = q.type === "rating" ? ["1","2","3","4","5"] : q.options;
+    const box = document.createElement("div"); box.className = "opts";
+    opts.forEach(o => {
+      const l = document.createElement("label"), r = document.createElement("input");
+      r.type = "radio"; r.name = eid + "." + key; r.value = o; r.checked = a[key] === o;
+      r.onchange = () => save(o); l.append(r, document.createTextNode(" " + o)); box.append(l);
+    });
+    w.append(box);
+    if (q.type === "rating" && q.scale) { const n = document.createElement("div"); n.className = "note"; n.textContent = q.scale; w.append(n); }
+  } else {
+    const inp = document.createElement(q.type === "short" || q.type === "url" ? "input" : "textarea");
+    if (inp.tagName === "INPUT") inp.type = q.type === "url" ? "url" : "text";
+    inp.placeholder = q.placeholder || ""; inp.value = a[key] || "";
+    inp.oninput = () => save(inp.value); w.append(inp);
+  }
+  return w;
+}
 
 function render(){
   const wk = new Date(DATA.week + "T12:00:00").toLocaleDateString(undefined, {month:"long", day:"numeric", year:"numeric"});
@@ -119,36 +205,26 @@ function render(){
     card.className = "panel eval" + (answered(a) ? " done" : "");
     card.innerHTML = "<div class='row' style='justify-content:space-between'><h2></h2><span class='status'></span></div>"
       + "<div><span class='tag src'></span><span class='tag'>" + (e.minutes || 10) + " min</span></div>"
-      + "<div class='why'></div><div class='setup note'></div><ol></ol><div class='qs'></div>";
+      + "<div class='why'></div><div class='setup note'></div><ol></ol><div class='items'></div><div class='qs'></div>";
     card.querySelector("h2").textContent = (i + 1) + ". " + e.title;
     card.querySelector(".src").textContent = e.source;
     card.querySelector(".why").textContent = "Why this one: " + e.why;
     if (e.setup) card.querySelector(".setup").textContent = e.setup;
     const ol = card.querySelector("ol");
     (e.steps || []).forEach(s => { const li = document.createElement("li"); li.textContent = s; ol.append(li); });
-    const qs = card.querySelector(".qs");
-    (e.questions || []).forEach(q => {
-      const w = document.createElement("div"); w.className = "q";
-      const lab = document.createElement("label"); lab.className = "t"; lab.textContent = q.label; w.append(lab);
-      const save = v => { const d = store.get(KEY()); d[e.id] = d[e.id] || {}; d[e.id][q.key] = v; d[e.id]._at = new Date().toISOString(); store.set(KEY(), d);
-                          card.classList.toggle("done", answered(d[e.id])); card.querySelector(".status").textContent = answered(d[e.id]) ? "Saved" : ""; progress(); };
-      if (q.type === "choice" || q.type === "rating") {
-        const opts = q.type === "rating" ? ["1","2","3","4","5"] : q.options;
-        const box = document.createElement("div"); box.className = "opts";
-        opts.forEach(o => {
-          const l = document.createElement("label"), r = document.createElement("input");
-          r.type = "radio"; r.name = e.id + "." + q.key; r.value = o; r.checked = a[q.key] === o;
-          r.onchange = () => save(o); l.append(r, document.createTextNode(" " + o)); box.append(l);
-        });
-        if (q.type === "rating" && q.scale) { const n = document.createElement("div"); n.className = "note"; n.textContent = q.scale; w.append(box, n); } else w.append(box);
-      } else {
-        const inp = document.createElement(q.type === "short" || q.type === "url" ? "input" : "textarea");
-        if (inp.tagName === "INPUT") inp.type = q.type === "url" ? "url" : "text";
-        inp.placeholder = q.placeholder || ""; inp.value = a[q.key] || "";
-        inp.oninput = () => save(inp.value); w.append(inp);
-      }
-      qs.append(w);
+    const onChange = d => { card.classList.toggle("done", answered(d)); card.querySelector(".status").textContent = answered(d) ? "Saved" : ""; progress(); };
+    const items = card.querySelector(".items");
+    (e.items || []).forEach((it, j) => {
+      const box = document.createElement("div"); box.className = "item";
+      const h = document.createElement("h3"); h.textContent = "Test " + (j + 1) + ": " + it; box.append(h);
+      (e.item_questions || []).forEach(q => box.append(question(card, e.id, q, (j + 1) + "." + q.key, a, onChange)));
+      box.append(shotWidget(card, e.id, (j + 1) + ".shots", a, onChange));
+      items.append(box);
     });
+    const qs = card.querySelector(".qs");
+    if ((e.items || []).length && (e.questions || []).length) { const n = document.createElement("div"); n.className = "note"; n.style.marginTop = "8px"; n.textContent = "Overall, across the tests:"; qs.append(n); }
+    (e.questions || []).forEach(q => qs.append(question(card, e.id, q, q.key, a, onChange)));
+    if (!(e.items || []).length) qs.append(shotWidget(card, e.id, "shots", a, onChange));
     card.querySelector(".status").textContent = answered(a) ? "Saved" : "";
     list.append(card);
   });
@@ -159,19 +235,37 @@ function progress(){
   $("prog").style.width = (ev.length ? 100 * n / ev.length : 0) + "%";
   $("progTxt").textContent = n + " of " + ev.length + " started";
 }
-function block(){
+function payload(){
   const saved = store.get(KEY()), out = {week: DATA.week, owner: WHO, sent_at: new Date().toISOString(), answers: {}};
   mine().forEach(e => { if (answered(saved[e.id])) out.answers[e.id] = saved[e.id]; });
-  return "GOVFEEDS-EVALS " + DATA.week + " " + WHO + "\n" + JSON.stringify(out) + "\nEND-GOVFEEDS-EVALS";
+  return out;
 }
+function block(){ return "GOVFEEDS-EVALS " + DATA.week + " " + WHO + "\n" + JSON.stringify(payload()) + "\nEND-GOVFEEDS-EVALS"; }
+function show(v){ return Array.isArray(v) ? v.length + " screenshot(s) uploaded" : (v || "(blank)"); }
 function readable(){
   const saved = store.get(KEY());
   return mine().map((e, i) => {
-    const a = saved[e.id] || {};
-    const lines = (e.questions || []).map(q => "  " + q.label + ": " + (a[q.key] || "(blank)"));
+    const a = saved[e.id] || {}, lines = [];
+    (e.items || []).forEach((it, j) => {
+      lines.push("  Test " + (j + 1) + ": " + it);
+      (e.item_questions || []).forEach(q => lines.push("    " + q.label + ": " + show(a[(j + 1) + "." + q.key])));
+      if (a[(j + 1) + ".shots"]) lines.push("    Screenshots: " + show(a[(j + 1) + ".shots"]));
+    });
+    (e.questions || []).forEach(q => lines.push("  " + q.label + ": " + show(a[q.key])));
+    if (a.shots) lines.push("  Screenshots: " + show(a.shots));
     return (i + 1) + ". " + e.title + "\n" + lines.join("\n");
   }).join("\n\n");
 }
+$("submit").onclick = async () => {
+  const u = upl();
+  if (!u || !u.answers) { $("copied").textContent = "Direct submit is off this week. Use Email instead."; return; }
+  $("copied").textContent = "Submitting...";
+  try {
+    const p = payload();
+    await postFile(u.answers, u.answers.prefix + "answers-" + Date.now() + ".json", new Blob([JSON.stringify(p)], {type: "application/json"}), "application/json");
+    $("copied").textContent = "Submitted " + Object.keys(p.answers).length + " eval(s) at " + new Date().toLocaleTimeString() + ". Thank you.";
+  } catch (err) { $("copied").textContent = "Couldn't submit (" + err.message + "). Use Email instead."; }
+};
 $("copy").onclick = async () => {
   const t = readable() + "\n\n" + block();
   $("preview").textContent = t; $("preview").classList.remove("hidden");
