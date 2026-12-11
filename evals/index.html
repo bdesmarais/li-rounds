@@ -68,6 +68,13 @@
       <p class="note" id="progTxt"></p>
     </div>
     <div id="list"></div>
+    <div class="panel" id="formfb">
+      <b>How did this week go?</b>
+      <p class="note">This shapes next week's evals and this page. Short answers are fine.</p>
+      <div class="q"><label class="t">Which evals were confusing, too long, or not worth your time?</label><textarea data-fb="hard"></textarea></div>
+      <div class="q"><label class="t">What would make this page or next week's evals better?</label><textarea data-fb="better"></textarea></div>
+      <div class="q"><label class="t">Something you noticed in GovFeeds that no eval asked about</label><textarea data-fb="noticed"></textarea></div>
+    </div>
     <div class="panel">
       <b>Send your answers</b>
       <p class="note"><i>Submit my answers</i> sends them straight to the tracker, with your screenshots. You can submit again later; the newest submission counts. If it says it couldn't submit, use <i>Email instead</i>.</p>
@@ -228,7 +235,15 @@ function render(){
     card.querySelector(".status").textContent = answered(a) ? "Saved" : "";
     list.append(card);
   });
+  bindFeedback();
   progress();
+}
+function bindFeedback(){
+  document.querySelectorAll("[data-fb]").forEach(t => {
+    const k = t.getAttribute("data-fb"), f = (store.get(KEY())._form || {});
+    t.value = f[k] || "";
+    t.oninput = () => { const d = store.get(KEY()); d._form = d._form || {}; d._form[k] = t.value; store.set(KEY(), d); };
+  });
 }
 function progress(){
   const ev = mine(), saved = store.get(KEY()), n = ev.filter(e => answered(saved[e.id])).length;
@@ -238,6 +253,7 @@ function progress(){
 function payload(){
   const saved = store.get(KEY()), out = {week: DATA.week, owner: WHO, sent_at: new Date().toISOString(), answers: {}};
   mine().forEach(e => { if (answered(saved[e.id])) out.answers[e.id] = saved[e.id]; });
+  if (saved._form && Object.values(saved._form).some(v => String(v || "").trim())) out.form = saved._form;
   return out;
 }
 function block(){ return "GOVFEEDS-EVALS " + DATA.week + " " + WHO + "\n" + JSON.stringify(payload()) + "\nEND-GOVFEEDS-EVALS"; }
@@ -254,7 +270,7 @@ function readable(){
     (e.questions || []).forEach(q => lines.push("  " + q.label + ": " + show(a[q.key])));
     if (a.shots) lines.push("  Screenshots: " + show(a.shots));
     return (i + 1) + ". " + e.title + "\n" + lines.join("\n");
-  }).join("\n\n");
+  }).join("\n\n") + (saved._form ? "\n\nHow the week went:\n" + Object.entries(saved._form).map(([k, v]) => "  " + k + ": " + (v || "(blank)")).join("\n") : "");
 }
 $("submit").onclick = async () => {
   const u = upl();
