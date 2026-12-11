@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>GovFeeds Evals</title>
+<style>
+  :root{--bg:#f5f7fa;--card:#fff;--ink:#14213d;--muted:#5d6b82;--line:#dfe4ec;--accent:#1f4e79;--ok:#2e7d4f;--warn:#a5561b}
+  @media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--bg:#11161d;--card:#1a212b;--ink:#e8edf4;--muted:#9aa7b8;--line:#2a3340;--accent:#7fb0dc;--ok:#6cc58f;--warn:#e0a36a}}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+  .wrap{max-width:860px;margin:0 auto;padding:16px}
+  h1{font-size:22px;margin:8px 0 4px} h2{font-size:17px;margin:0 0 4px}
+  .sub,.note{color:var(--muted);font-size:14px}
+  .panel{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin:12px 0}
+  input[type=password],input[type=text],input[type=url],textarea,select{width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:inherit}
+  textarea{min-height:74px;resize:vertical}
+  button{border:0;border-radius:8px;padding:8px 12px;font-size:14px;font-weight:600;background:var(--accent);color:#fff;cursor:pointer}
+  button.ghost{background:transparent;color:var(--accent);border:1px solid var(--line)}
+  .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+  .tabs{display:flex;gap:8px;margin:10px 0}
+  .tabs button{background:transparent;color:var(--ink);border:1px solid var(--line)}
+  .tabs button.on{background:var(--accent);color:#fff;border-color:var(--accent)}
+  .tag{display:inline-block;font-size:12px;padding:1px 8px;border-radius:10px;border:1px solid var(--line);color:var(--muted);margin-right:6px}
+  .why{font-size:14px;color:var(--muted);border-left:3px solid var(--line);padding-left:10px;margin:8px 0}
+  ol{margin:6px 0 10px 20px;padding:0} li{margin:3px 0}
+  .q{margin:12px 0}
+  .q label.t{display:block;font-weight:600;font-size:14px;margin-bottom:4px}
+  .opts{display:flex;gap:8px;flex-wrap:wrap}
+  .opts label{display:flex;gap:5px;align-items:center;border:1px solid var(--line);border-radius:8px;padding:5px 10px;cursor:pointer;font-size:14px}
+  .eval.done{border-color:var(--ok)}
+  .status{font-size:13px;color:var(--ok);font-weight:600}
+  .bar{height:8px;background:var(--line);border-radius:6px;overflow:hidden;margin-top:6px}
+  .bar>div{height:100%;background:var(--ok);width:0}
+  .hidden{display:none}
+  a{color:var(--accent)}
+  pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px;font-size:12px;max-height:220px;overflow:auto}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <section id="gate" class="panel" style="margin-top:16vh">
+    <h1>GovFeeds evals</h1>
+    <p class="sub">Enter the password to open this week's evals.</p>
+    <form id="gateForm" class="row"><input id="pass" type="password" placeholder="Password" autofocus style="flex:1"><button type="submit">Open</button></form>
+    <p id="gateMsg" class="note"></p>
+  </section>
+
+  <section id="app" class="hidden">
+    <h1 id="title">GovFeeds evals</h1>
+    <p class="sub" id="sub"></p>
+    <div class="tabs" id="tabs"></div>
+    <div class="panel">
+      <b>How this works</b>
+      <ol>
+        <li>Each eval comes from something real: how users and prospects used GovFeeds this month, or what came up in demos. The grey box says which.</li>
+        <li>Sign in to <a href="https://app.govfeeds.com" target="_blank" rel="noopener">app.govfeeds.com</a> with your own login, follow the steps, and fill in the fields. Each one takes 5 to 15 minutes.</li>
+        <li>Your answers save in this browser as you type. When you're done (or done for the week), press <i>Email my answers to Bruce</i> at the bottom. Partial answers are fine.</li>
+      </ol>
+      <div class="bar"><div id="prog"></div></div>
+      <p class="note" id="progTxt"></p>
+    </div>
+    <div id="list"></div>
+    <div class="panel">
+      <b>Send your answers</b>
+      <p class="note">This opens an email to Bruce with everything you filled in. If your mail app doesn't open, use <i>Copy answers</i> and paste them into an email to bruce.desmarais@gmail.com.</p>
+      <div class="row"><button id="mail">Email my answers to Bruce</button><button class="ghost" id="copy">Copy answers</button><span id="copied" class="note"></span></div>
+      <pre id="preview" class="hidden"></pre>
+    </div>
+  </section>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+let DATA = null, WHO = null;
+const store = {
+  get(k){ try { return JSON.parse(localStorage.getItem(k) || "{}"); } catch(e){ return {}; } },
+  set(k, v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch(e){} }
+};
+function b64(s){ return Uint8Array.from(atob(s), c => c.charCodeAt(0)); }
+async function decrypt(pass){
+  const blob = await (await fetch("data.enc", {cache:"no-store"})).json();
+  const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(pass), "PBKDF2", false, ["deriveKey"]);
+  const key = await crypto.subtle.deriveKey({name:"PBKDF2", salt:b64(blob.salt), iterations:blob.iter, hash:"SHA-256"},
+                                           base, {name:"AES-GCM", length:256}, false, ["decrypt"]);
+  return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:"AES-GCM", iv:b64(blob.iv)}, key, b64(blob.ct))));
+}
+async function unlock(pass, remember){
+  try { DATA = await decrypt(pass); } catch(e) { $("gateMsg").textContent = "That password didn't work."; return; }
+  if (remember) { try { sessionStorage.setItem("ev.pass", pass); } catch(e){} }
+  $("gate").classList.add("hidden"); $("app").classList.remove("hidden");
+  try { WHO = localStorage.getItem("ev.who"); } catch(e){}
+  if (!DATA.owners.includes(WHO)) WHO = DATA.owners[0];
+  render();
+}
+$("gateForm").addEventListener("submit", e => { e.preventDefault(); unlock($("pass").value, true); });
+(() => { let p = null; try { p = sessionStorage.getItem("ev.pass"); } catch(e){} if (p) unlock(p, false); })();
+
+const KEY = () => "ev." + DATA.week + "." + WHO;
+function mine(){ return DATA.evals.filter(e => e.owner === WHO); }
+function answered(a){ return a && Object.values(a).some(v => String(v || "").trim() !== ""); }
+
+function render(){
+  const wk = new Date(DATA.week + "T12:00:00").toLocaleDateString(undefined, {month:"long", day:"numeric", year:"numeric"});
+  $("title").textContent = "GovFeeds evals: week of " + wk;
+  const tabs = $("tabs"); tabs.innerHTML = "";
+  DATA.owners.forEach(o => {
+    const b = document.createElement("button");
+    b.textContent = "I'm " + o; if (o === WHO) b.className = "on";
+    b.onclick = () => { WHO = o; try { localStorage.setItem("ev.who", o); } catch(e){} render(); };
+    tabs.append(b);
+  });
+  const ev = mine();
+  $("sub").textContent = ev.length + " evals for " + WHO + " this week. About " + ev.reduce((s, e) => s + (e.minutes || 10), 0) + " minutes in all.";
+  const saved = store.get(KEY()), list = $("list"); list.innerHTML = "";
+  ev.forEach((e, i) => {
+    const a = saved[e.id] || {};
+    const card = document.createElement("div");
+    card.className = "panel eval" + (answered(a) ? " done" : "");
+    card.innerHTML = "<div class='row' style='justify-content:space-between'><h2></h2><span class='status'></span></div>"
+      + "<div><span class='tag src'></span><span class='tag'>" + (e.minutes || 10) + " min</span></div>"
+      + "<div class='why'></div><div class='setup note'></div><ol></ol><div class='qs'></div>";
+    card.querySelector("h2").textContent = (i + 1) + ". " + e.title;
+    card.querySelector(".src").textContent = e.source;
+    card.querySelector(".why").textContent = "Why this one: " + e.why;
+    if (e.setup) card.querySelector(".setup").textContent = e.setup;
+    const ol = card.querySelector("ol");
+    (e.steps || []).forEach(s => { const li = document.createElement("li"); li.textContent = s; ol.append(li); });
+    const qs = card.querySelector(".qs");
+    (e.questions || []).forEach(q => {
+      const w = document.createElement("div"); w.className = "q";
+      const lab = document.createElement("label"); lab.className = "t"; lab.textContent = q.label; w.append(lab);
+      const save = v => { const d = store.get(KEY()); d[e.id] = d[e.id] || {}; d[e.id][q.key] = v; d[e.id]._at = new Date().toISOString(); store.set(KEY(), d);
+                          card.classList.toggle("done", answered(d[e.id])); card.querySelector(".status").textContent = answered(d[e.id]) ? "Saved" : ""; progress(); };
+      if (q.type === "choice" || q.type === "rating") {
+        const opts = q.type === "rating" ? ["1","2","3","4","5"] : q.options;
+        const box = document.createElement("div"); box.className = "opts";
+        opts.forEach(o => {
+          const l = document.createElement("label"), r = document.createElement("input");
+          r.type = "radio"; r.name = e.id + "." + q.key; r.value = o; r.checked = a[q.key] === o;
+          r.onchange = () => save(o); l.append(r, document.createTextNode(" " + o)); box.append(l);
+        });
+        if (q.type === "rating" && q.scale) { const n = document.createElement("div"); n.className = "note"; n.textContent = q.scale; w.append(box, n); } else w.append(box);
+      } else {
+        const inp = document.createElement(q.type === "short" || q.type === "url" ? "input" : "textarea");
+        if (inp.tagName === "INPUT") inp.type = q.type === "url" ? "url" : "text";
+        inp.placeholder = q.placeholder || ""; inp.value = a[q.key] || "";
+        inp.oninput = () => save(inp.value); w.append(inp);
+      }
+      qs.append(w);
+    });
+    card.querySelector(".status").textContent = answered(a) ? "Saved" : "";
+    list.append(card);
+  });
+  progress();
+}
+function progress(){
+  const ev = mine(), saved = store.get(KEY()), n = ev.filter(e => answered(saved[e.id])).length;
+  $("prog").style.width = (ev.length ? 100 * n / ev.length : 0) + "%";
+  $("progTxt").textContent = n + " of " + ev.length + " started";
+}
+function block(){
+  const saved = store.get(KEY()), out = {week: DATA.week, owner: WHO, sent_at: new Date().toISOString(), answers: {}};
+  mine().forEach(e => { if (answered(saved[e.id])) out.answers[e.id] = saved[e.id]; });
+  return "GOVFEEDS-EVALS " + DATA.week + " " + WHO + "\n" + JSON.stringify(out) + "\nEND-GOVFEEDS-EVALS";
+}
+function readable(){
+  const saved = store.get(KEY());
+  return mine().map((e, i) => {
+    const a = saved[e.id] || {};
+    const lines = (e.questions || []).map(q => "  " + q.label + ": " + (a[q.key] || "(blank)"));
+    return (i + 1) + ". " + e.title + "\n" + lines.join("\n");
+  }).join("\n\n");
+}
+$("copy").onclick = async () => {
+  const t = readable() + "\n\n" + block();
+  $("preview").textContent = t; $("preview").classList.remove("hidden");
+  try { await navigator.clipboard.writeText(t); $("copied").textContent = "Copied."; } catch(e){ $("copied").textContent = "Select the text below and copy it."; }
+};
+$("mail").onclick = () => {
+  const body = readable() + "\n\n(The block below lets the tracker read your answers. Please leave it in.)\n" + block();
+  const href = "mailto:bruce.desmarais@gmail.com?subject=" + encodeURIComponent("[evals] " + DATA.week + " " + WHO) + "&body=" + encodeURIComponent(body);
+  if (href.length > 60000) { $("copy").click(); $("copied").textContent = "Too long for one email link: copied instead. Paste it into an email to Bruce."; return; }
+  window.location.href = href;
+};
+</script>
+</body>
+</html>
